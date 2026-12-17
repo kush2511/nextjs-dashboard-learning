@@ -3,6 +3,8 @@ import { z } from "zod";
 import postgres from "postgres";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { signIn } from "@/auth";
+import { AuthError } from "next-auth";
 
 const sql = postgres(process.env.POSTGRES_URL!, { ssl: "require" });
 const FormSchema = z.object({
@@ -26,6 +28,7 @@ export type State = {
 };
 const CreateInvoice = FormSchema.omit({ id: true, date: true });
 export async function createInvoice(prevState: State, formData: FormData) {
+	console.log(prevState);
 	const validatedFields = CreateInvoice.safeParse({
 		customerId: formData.get("customerId"),
 		amount: formData.get("amount"),
@@ -90,4 +93,50 @@ export async function updateInvoice(id: string, prevState: State, formData: Form
 export async function deleteInvoice(id: string) {
 	await sql`DELETE FROM invoices WHERE id = ${id}`;
 	revalidatePath("/dashboard/invoices");
+}
+
+export type LoginState = {
+	errors?: {
+		email?: string[];
+		password?: string[];
+	};
+	message?: string | null;
+};
+export async function authenticate(prevState: LoginState, formData: FormData) {
+	try {
+		const validatedFields = z
+			.object({
+				email: z
+					.string({ invalid_type_error: "Please enter valid email." })
+					.email({ message: "Please enter valid email." }),
+				password: z
+					.string({ invalid_type_error: "Min 6 characters is required." })
+					.min(6, { message: "Min 6 characters is required." }),
+			})
+			.safeParse({
+				email: formData.get("email"),
+				password: formData.get("password"),
+			});
+		if (!validatedFields.success) {
+			return {
+				errors: validatedFields.error.flatten().fieldErrors,
+				message: "Required field missing.",
+			};
+		}
+		await signIn("credentials", formData);
+		return {
+			message: null,
+			errors: {},
+		};
+	} catch (error) {
+		if (error instanceof AuthError) {
+			switch (error.type) {
+				case "CredentialsSignin":
+					return { message: "Invalid credentials." };
+				default:
+					return { message: "Something went wrong." };
+			}
+		}
+		throw error;
+	}
 }
